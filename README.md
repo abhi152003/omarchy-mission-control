@@ -1,0 +1,66 @@
+# Mission Control
+
+A macOS-style overview for Omarchy. Swipe up with three fingers and every workspace on the current monitor appears along the top, with live window previews. The windows on the workspace you are on spread out below so you can pick one.
+
+## Install
+
+```sh
+omarchy plugin add https://github.com/abhi152003/omarchy-mission-control.git --enable
+```
+
+Then bind the gestures. Add these lines to `~/.config/hypr/input.lua`:
+
+```lua
+hl.gesture({ fingers = 3, direction = "up", action = function() hl.dispatch(hl.dsp.global("abhip05.mission-control:toggle")) end })
+hl.gesture({ fingers = 3, direction = "down", action = function() hl.dispatch(hl.dsp.global("abhip05.mission-control:close")) end })
+```
+
+Hyprland refuses a second gesture on the same fingers and direction. If your config already binds three fingers up or down, unset those first:
+
+```lua
+hl.gesture({ fingers = 3, direction = "up", action = "unset" })
+hl.gesture({ fingers = 3, direction = "down", action = "unset" })
+```
+
+You can bind a key instead of, or as well as, the gesture:
+
+```lua
+hl.bind("SUPER + grave", hl.dsp.global("abhip05.mission-control:toggle"))
+```
+
+## Usage
+
+| Action | Result |
+|---|---|
+| Three fingers up | Open or close Mission Control |
+| Three fingers down, Escape, or click the background | Close |
+| Click a window | Focus that window |
+| Click a workspace at the top | Switch to that workspace |
+| `1` to `9` | Switch to that workspace |
+| `+` | Open a new empty workspace |
+
+Mission Control shows the monitor that has focus. The view updates if a window opens, closes or moves while it is up.
+
+## Dependencies
+
+- `hyprctl` and `jq`, both part of Omarchy
+- `magick` (ImageMagick), optional. When present, the wallpaper is scaled once to your screen size and cached in `~/.cache/abhip05-mission-control`, so the overlay opens without decoding a full-size image each time. Without it, the original wallpaper is used.
+
+## How it works
+
+`query-state.sh` takes a fixed snapshot of monitors, workspaces and windows from `hyprctl`. It takes no arguments, so window titles never reach a command line. Window focus only accepts a hex window address and workspace switches only accept a positive integer id.
+
+The plugin is a `keepLoaded` service, so code changes apply after `omarchy restart shell`.
+
+## Remove
+
+Delete the gesture lines from `~/.config/hypr/input.lua`, then:
+
+```sh
+omarchy plugin remove abhip05.mission-control
+rm -rf ~/.cache/abhip05-mission-control
+```
+
+## Licence
+
+MIT
