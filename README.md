@@ -2,6 +2,8 @@
 
 A macOS-style overview for Omarchy. Swipe up with three fingers and every workspace on the current monitor appears along the top, with live window previews. The windows on the workspace you are on spread out below so you can pick one.
 
+![Mission Control](preview.webp)
+
 ## Install
 
 ```sh
