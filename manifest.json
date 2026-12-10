@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "id": "abhip05.mission-control",
   "name": "Mission Control",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "author": "abhip05",
   "license": "MIT",
   "description": "macOS-style overview: swipe up with three fingers to see every workspace along the top and the current workspace's windows spread out below.",

@@ -46,7 +46,7 @@ Mission Control shows the monitor that has focus. The view updates if a window o
 ## Dependencies
 
 - `hyprctl` and `jq`, both part of Omarchy
-- `magick` (ImageMagick), optional. When present, the wallpaper is scaled once to your screen size and cached in `~/.cache/abhip05-mission-control`, so the overlay opens without decoding a full-size image each time. Without it, the original wallpaper is used.
+- `magick` (ImageMagick), optional. When present, the wallpaper is scaled once to your screen size and cached in `~/.cache/abhip05-mission-control`, so the overlay opens without decoding a full-size image each time. The cache folder and the cached copy are readable by your user only (`700` and `600`), so a private wallpaper stays private. Without ImageMagick, the original wallpaper is used.
 
 ## How it works
 
