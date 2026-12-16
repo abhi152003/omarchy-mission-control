@@ -30,6 +30,15 @@ You can bind a key instead of, or as well as, the gesture:
 hl.bind("SUPER + grave", hl.dsp.global("abhip05.mission-control:toggle"))
 ```
 
+## Update
+
+```sh
+omarchy plugin update abhip05.mission-control
+omarchy restart shell
+```
+
+Restart the shell to load the new version. Your existing gestures and shortcuts still work.
+
 ## Usage
 
 | Action | Result |
@@ -50,7 +59,7 @@ Mission Control shows the monitor that has focus. The view updates if a window o
 
 ## How it works
 
-`query-state.sh` takes a fixed snapshot of monitors, workspaces and windows from `hyprctl`. It takes no arguments, so window titles never reach a command line. Window focus only accepts a hex window address and workspace switches only accept a positive integer id.
+`query-state.sh` reads monitors, workspaces and windows in one `hyprctl` batch. Mission Control caches the snapshot and refreshes it on open and on relevant events while visible. A separate `wallpaper` invocation prepares the backdrop using only the display dimensions. Window titles never reach a command line. Window focus only accepts a hex window address and workspace switches only accept a positive integer id.
 
 The plugin is a `keepLoaded` service, so code changes apply after `omarchy restart shell`.
 

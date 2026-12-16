@@ -19,18 +19,25 @@ Item {
   readonly property string scriptPath: decodeURIComponent(String(Qt.resolvedUrl("query-state.sh")).replace(/^file:\/\//, ""))
 
   property bool opened: false
-  property bool queryWanted: false
+  property bool requested: false
+  property bool querying: false
+  property bool queued: false
+  property bool retried: false
+  property var snapshot: null
+  property string wallpaperSize: ""
+  property bool wallpaperDirty: true
   property var view: null
   property var targetScreen: null
   property string wallpaper: ""
   property string pendingRequest: ""
-  property bool preloading: true
   property bool entering: false
   property real reveal: entering ? 1 : 0
   readonly property bool settled: opened && reveal === 1
 
-  readonly property var spaces: view ? view.spaces : []
   readonly property var windows: Logic.activeWindows(view)
+  readonly property real density: view ? view.box.scale : 1
+  ListModel { id: spaces; dynamicRoles: true }
+  ListModel { id: cards; dynamicRoles: true }
 
   Behavior on reveal {
     NumberAnimation {
@@ -60,27 +67,60 @@ Item {
   }
 
   function query() {
-    queryWanted = true
-    if (!stateQuery.running) stateQuery.running = true
+    if (querying || stateQuery.running) {
+      queued = true
+      return
+    }
+    queued = false
+    querying = true
+    stateQuery.running = true
+  }
+
+  function present() {
+    if (!requested || !snapshot || !targetScreen) return
+    const next = Logic.buildState(snapshot, handles(), targetScreen.name)
+    if (!next) return
+    if (!view || view.activeId !== next.activeId ||
+        view.box.w !== next.box.w || view.box.h !== next.box.h || view.box.scale !== next.box.scale ||
+        view.spaces.length !== next.spaces.length ||
+        !view.spaces.every((space, i) => Logic.sameSpace(space, next.spaces[i]))) {
+      view = next
+      Logic.reconcile(spaces, next.spaces, "id", Logic.sameSpace)
+      Logic.reconcile(cards, windows, "address", Logic.sameWindow)
+    }
+    opened = true
+  }
+
+  function prepareWallpaper() {
+    if (!wallpaperSize || !wallpaperDirty || wallpaperQuery.running) return
+    wallpaperDirty = false
+    wallpaperQuery.command = [scriptPath, "wallpaper", wallpaperSize]
+    wallpaperQuery.running = true
   }
 
   function finishQuery(text) {
-    var wanted = queryWanted
-    var preload = preloading
-    queryWanted = false
-    preloading = false
-    if (!wanted) return
-    var payload
+    querying = false
+    if (queued) Qt.callLater(root.query)
     try {
-      payload = JSON.parse(String(text || ""))
+      const data = JSON.parse(text)
+      if (!data.monitors.length) throw new Error("No monitors")
+      const size = Math.max(...data.monitors.map(m => m.width)) + "x" +
+                   Math.max(...data.monitors.map(m => m.height))
+      if (size !== wallpaperSize) wallpaperDirty = true
+      wallpaperSize = size
+      prepareWallpaper()
+      snapshot = data
+      if (requested && !data.monitors.some(m => targetScreen && m.name === targetScreen.name))
+        targetScreen = focusedScreen()
+      present()
+      retried = false
     } catch (error) {
-      console.warn("abhip05.mission-control: failed to parse hyprctl output", error)
-      return
+      console.warn(appId, "State refresh failed", error)
+      if (requested && !retried) {
+        retried = true
+        refreshTimer.restart()
+      } else if (!opened) requested = false
     }
-    wallpaper = Logic.fileUrl(payload.background)
-    if (preload) return
-    view = Logic.buildState(payload, handles(), targetScreen ? String(targetScreen.name || "") : "")
-    if (view) opened = true
   }
 
   Component.onCompleted: {
@@ -89,20 +129,27 @@ Item {
   }
 
   function open() {
-    if (opened) return
-    preloading = false
+    if (requested) return
+    runPending()
+    requested = true
+    retried = false
     targetScreen = focusedScreen()
+    present()
+    wallpaperDirty = true
+    prepareWallpaper()
     query()
   }
 
   function close() {
+    requested = false
+    queued = false
+    refreshTimer.stop()
     opened = false
     entering = false
-    queryWanted = false
   }
 
   function toggle() {
-    if (opened) close()
+    if (requested) close()
     else open()
   }
 
@@ -127,27 +174,39 @@ Item {
 
   Process {
     id: stateQuery
-    command: [root.scriptPath]
+    command: [root.scriptPath, "state"]
     running: false
+    onExited: if (root.queued && !root.querying) Qt.callLater(root.query)
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: root.finishQuery(text)
     }
   }
 
+  Process {
+    id: wallpaperQuery
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: root.wallpaper = Logic.fileUrl(text)
+    }
+    onExited: if (root.wallpaperDirty) Qt.callLater(root.prepareWallpaper)
+  }
+
   Connections {
     target: Hyprland
     function onRawEvent(event) {
-      if (!root.opened || !event) return
-      if (event.name === "openwindow" || event.name === "closewindow" || event.name === "movewindow")
-        refreshTimer.restart()
+      if (!event) return
+      if (/^(openwindow|closewindow|movewindow|workspace|createworkspace|destroyworkspace|moveworkspace|renameworkspace|monitoradded|monitorremoved|configreloaded|fullscreen|changefloatingmode|activespecial)(v2)?$/.test(event.name)) {
+        root.snapshot = null
+      } else if (!/^(windowtitle|activewindow|focusedmon)(v2)?$/.test(event.name)) return
+      if (root.requested && !refreshTimer.running) refreshTimer.start()
     }
   }
 
   Timer {
     id: refreshTimer
-    interval: 150
-    onTriggered: if (root.opened) root.query()
+    interval: 80
+    onTriggered: if (root.requested) root.query()
   }
 
   GlobalShortcut {
@@ -169,7 +228,8 @@ Item {
     visible: root.opened || root.reveal > 0
     screen: root.targetScreen
     anchors { top: true; bottom: true; left: true; right: true }
-    color: "transparent"
+    // Cover the desktop even before the first wallpaper frame or on decode failure.
+    color: "#181818"
     WlrLayershell.namespace: "abhip05-mission-control"
     WlrLayershell.layer: WlrLayer.Overlay
     WlrLayershell.keyboardFocus: root.opened ? WlrKeyboardFocus.Exclusive : WlrKeyboardFocus.None
@@ -183,6 +243,8 @@ Item {
       id: backdrop
       anchors.fill: parent
       source: root.wallpaper
+      asynchronous: true
+      retainWhileLoading: true
       fillMode: Image.PreserveAspectCrop
       cache: false
     }
@@ -218,7 +280,7 @@ Item {
       readonly property real aspect: panel.width / Math.max(1, panel.height)
       readonly property real gap: Style.space(16)
       readonly property real addW: Style.space(44)
-      readonly property real maxThumbW: (panel.width - Style.space(48) * 2 - addW - gap * (root.spaces.length + 1)) / Math.max(1, root.spaces.length)
+      readonly property real maxThumbW: (panel.width - Style.space(48) * 2 - addW - gap * (spaces.count + 1)) / Math.max(1, spaces.count)
       readonly property real thumbW: Math.min(panel.height * 0.13 * aspect, maxThumbW)
       readonly property real thumbH: thumbW / aspect
       readonly property real labelH: Style.space(24)
@@ -233,10 +295,13 @@ Item {
         spacing: bar.gap
 
         Repeater {
-          model: root.spaces
+          model: spaces
           delegate: Item {
             id: thumb
-            required property var modelData
+            required property var entry
+            readonly property var modelData: entry
+            ListModel { id: miniatures; dynamicRoles: true }
+            onEntryChanged: if (entry) Logic.reconcile(miniatures, entry.windows, "address", Logic.sameWindow)
             width: bar.thumbW
             height: bar.thumbH + bar.labelH + Style.space(8)
 
@@ -257,9 +322,10 @@ Item {
               }
 
               Repeater {
-                model: thumb.modelData.windows
+                model: miniatures
                 delegate: ScreencopyView {
-                  required property var modelData
+                  required property var entry
+                  readonly property var modelData: entry
                   readonly property real ratio: bar.thumbW / Math.max(1, root.view ? root.view.box.w : 1)
                   x: modelData.x * ratio
                   y: modelData.y * ratio
@@ -268,7 +334,7 @@ Item {
                   captureSource: root.settled ? modelData.wayland : null
                   paintCursor: false
                   live: false
-                  constraintSize: Qt.size(Math.max(1, width * 2), Math.max(1, height * 2))
+                  constraintSize: Qt.size(Math.max(1, width * root.density), Math.max(1, height * root.density))
                 }
               }
 
@@ -335,10 +401,11 @@ Item {
       anchors.fill: parent
 
       Repeater {
-        model: root.windows
+        model: cards
         delegate: Item {
           id: card
-          required property var modelData
+          required property var entry
+          readonly property var modelData: entry
           readonly property var spot: stage.placed[modelData.address] || { x: 0, y: 0, w: modelData.w, h: modelData.h }
           readonly property real spotX: spot.x + stage.edge
           readonly property real spotY: spot.y + stage.stageTop
@@ -375,7 +442,7 @@ Item {
               captureSource: panel.visible ? card.modelData.wayland : null
               paintCursor: false
               live: root.settled
-              constraintSize: Qt.size(Math.max(1, card.spot.w * 2), Math.max(1, card.spot.h * 2))
+              constraintSize: Qt.size(Math.max(1, card.spot.w * root.density), Math.max(1, card.spot.h * root.density))
             }
           }
 

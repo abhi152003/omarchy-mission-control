@@ -23,7 +23,7 @@ function monitorBox(monitor) {
     w = h
     h = swap
   }
-  return { x: Number(monitor.x) || 0, y: Number(monitor.y) || 0, w: w, h: h }
+  return { x: Number(monitor.x) || 0, y: Number(monitor.y) || 0, w: w, h: h, scale: scale }
 }
 
 function buildState(payload, handles, focusedName) {
@@ -34,7 +34,7 @@ function buildState(payload, handles, focusedName) {
   for (var m = 0; m < monitors.length && !monitor; m++) {
     if (focusedName ? monitors[m].name === focusedName : monitors[m].focused) monitor = monitors[m]
   }
-  if (!monitor) monitor = monitors[0]
+  if (!monitor && !focusedName) monitor = monitors[0]
   if (!monitor) return null
 
   var box = monitorBox(monitor)
@@ -75,6 +75,34 @@ function activeWindows(state) {
   if (!state) return []
   var space = state.spaces.filter(function(s) { return s.active })[0]
   return space ? space.windows : []
+}
+
+function sameWindow(a, b) {
+  return a.address === b.address && a.wayland === b.wayland &&
+    a.app === b.app && a.title === b.title &&
+    a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h
+}
+
+function sameSpace(a, b) {
+  return a.id === b.id && a.name === b.name && a.active === b.active &&
+    a.windows.length === b.windows.length &&
+    a.windows.every((win, i) => sameWindow(win, b.windows[i]))
+}
+
+// Preserve delegate identity (and attached captures) across snapshots.
+function reconcile(model, items, key, equal) {
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i]
+    let j = i
+    while (j < model.count && model.get(j).uid !== item[key]) j++
+    if (j === model.count) {
+      model.insert(i, {uid: item[key], entry: item})
+    } else {
+      if (j !== i) model.move(j, i, 1)
+      if (!equal(model.get(i).entry, item)) model.setProperty(i, "entry", item)
+    }
+  }
+  if (model.count > items.length) model.remove(items.length, model.count - items.length)
 }
 
 function splitRows(items, count) {

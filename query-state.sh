@@ -1,9 +1,20 @@
 #!/bin/sh
 set -eu
 
-state=$(hyprctl --batch -j "monitors;workspaces;clients" | jq -sc '{monitors:.[0],workspaces:.[1],clients:.[2]}')
+if [ "${1:-}" = state ]; then
+  hyprctl --batch -j "monitors;workspaces;clients" |
+    jq -esc 'select(length == 3 and all(.[]; type == "array")) | {monitors:.[0],workspaces:.[1],clients:.[2]}'
+  exit
+fi
 
 original=$(readlink -f "$HOME/.local/state/omarchy/current/background" 2>/dev/null || true)
+# A keepLoaded 1.0 service still invokes this script without arguments until restart.
+if [ "$#" -eq 0 ]; then
+  hyprctl --batch -j "monitors;workspaces;clients" |
+    jq -esc --arg background "$original" 'select(length == 3) | {monitors:.[0],workspaces:.[1],clients:.[2],background:$background}'
+  exit
+fi
+[ "$1" = wallpaper ] || exit 2
 background=""
 dir="${XDG_CACHE_HOME:-$HOME/.cache}/abhip05-mission-control"
 
@@ -23,7 +34,7 @@ fi
 if [ -n "$original" ] && [ -f "$original" ]; then
   background=$original
   if command -v magick >/dev/null 2>&1; then
-    size=$(printf '%s' "$state" | jq -r '[(.monitors | map(.width) | max) // 1920, (.monitors | map(.height) | max) // 1080] | "\(.[0])x\(.[1])"')
+    size=${2:?missing display size}
     key=$(printf '%s %s' "$(stat -c '%n %Y %s' "$original")" "$size" | md5sum | cut -d' ' -f1)
     copy="$dir/$key.jpg"
     mkdir -p "$dir" 2>/dev/null || true
@@ -43,4 +54,4 @@ if [ -n "$original" ] && [ -f "$original" ]; then
   fi
 fi
 
-printf '%s' "$state" | jq -c --arg background "$background" '. + {background: $background}'
+printf '%s' "$background"
