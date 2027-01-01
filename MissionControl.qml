@@ -158,8 +158,8 @@ Item {
   }
 
   function drop() {
-    // Looked up again, as the target can go away under a still pointer.
-    const request = Logic.moveWindowRequest(dragging, dropIdAt(pointer))
+    // The row can shift under a still pointer. Only the highlighted target counts.
+    const request = dropIdAt(pointer) === dropId ? Logic.moveWindowRequest(dragging, dropId) : ""
     if (request) {
       dropped = dragging
       dropTimer.restart()
@@ -375,9 +375,15 @@ Item {
               Repeater {
                 model: miniatures
                 delegate: ScreencopyView {
+                  id: miniature
                   required property var entry
                   readonly property var modelData: entry
                   onEntryChanged: if (hasContent) captureFrame()
+                  // Slow apps redraw well after they are resized.
+                  Connections {
+                    target: dropTimer
+                    function onTriggered() { if (miniature.hasContent) miniature.captureFrame() }
+                  }
                   readonly property real ratio: bar.thumbW / Math.max(1, root.view ? root.view.box.w : 1)
                   x: modelData.x * ratio
                   y: modelData.y * ratio
@@ -445,8 +451,7 @@ Item {
           MouseArea {
             id: addHover
             anchors.fill: parent
-            enabled: parent.freeId > 0
-            hoverEnabled: true
+            hoverEnabled: parent.freeId > 0
             onClicked: root.dispatch(Logic.focusWorkspaceRequest(parent.freeId))
           }
         }
