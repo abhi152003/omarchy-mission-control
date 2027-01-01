@@ -49,8 +49,8 @@ Restart the shell to load the new version. Your existing gestures and shortcuts 
 | Drag a window onto a workspace at the top | Move it there. Mission Control stays open |
 | Drag a window onto `+` | Move it to a new workspace |
 | Click a workspace at the top | Switch to that workspace |
-| `1` to `9` | Switch to that workspace |
-| `+` | Open a new empty workspace |
+| `1` to `9` | Switch to that workspace on the monitor shown, like Super + number |
+| `+` | Open a new empty workspace. Dimmed when the monitor has all ten in use |
 
 Mission Control shows the monitor that has focus. Dropping a window anywhere else, or pressing Escape while dragging, leaves it where it was. The view updates if a window opens, closes or moves while it is up.
 

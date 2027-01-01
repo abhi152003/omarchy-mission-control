@@ -91,7 +91,7 @@ Item {
     const next = Logic.buildState(snapshot, targetScreen.name)
     if (!next) return
     sources = handles()
-    if (!view || view.activeId !== next.activeId ||
+    if (!view || view.activeId !== next.activeId || view.freeId !== next.freeId ||
         view.box.w !== next.box.w || view.box.h !== next.box.h || view.box.scale !== next.box.scale ||
         view.spaces.length !== next.spaces.length ||
         !view.spaces.every((space, i) => Logic.sameSpace(space, next.spaces[i]))) {
@@ -158,7 +158,8 @@ Item {
   }
 
   function drop() {
-    const request = Logic.moveWindowRequest(dragging, dropId)
+    // Looked up again, as the target can go away under a still pointer.
+    const request = Logic.moveWindowRequest(dragging, dropIdAt(pointer))
     if (request) {
       dropped = dragging
       dropTimer.restart()
@@ -238,11 +239,15 @@ Item {
     onTriggered: if (root.requested) root.query()
   }
 
-  // A window still here by now wasn't moved, so show it again.
+  // A window still here by now wasn't moved, so show it again. One that was can
+  // have been resized to fit in, which Hyprland doesn't announce, so look again.
   Timer {
     id: dropTimer
     interval: 800
-    onTriggered: root.dropped = ""
+    onTriggered: {
+      root.dropped = ""
+      if (root.requested) root.query()
+    }
   }
 
   GlobalShortcut {
@@ -312,7 +317,7 @@ Item {
           else root.close()
           event.accepted = true
         } else if (/^[1-9]$/.test(event.text || "")) {
-          root.dispatch(Logic.focusWorkspaceRequest(Number(event.text)))
+          root.dispatch(Logic.focusWorkspaceRequest(Logic.slotWorkspaceId(root.view ? root.view.activeId : 0, Number(event.text))))
           event.accepted = true
         }
       }
@@ -372,6 +377,7 @@ Item {
                 delegate: ScreencopyView {
                   required property var entry
                   readonly property var modelData: entry
+                  onEntryChanged: if (hasContent) captureFrame()
                   readonly property real ratio: bar.thumbW / Math.max(1, root.view ? root.view.box.w : 1)
                   x: modelData.x * ratio
                   y: modelData.y * ratio
@@ -416,12 +422,15 @@ Item {
         }
 
         Rectangle {
-          readonly property int dropId: root.view ? root.view.freeId : 0
+          readonly property int freeId: root.view ? root.view.freeId : 0
+          // Until a drop shows up, its new workspace still counts as free.
+          readonly property int dropId: root.dropped ? 0 : freeId
           readonly property bool targeted: dropId > 0 && root.dropId === dropId
           width: bar.addW
           height: bar.thumbH
           radius: Style.cornerRadius
           color: addHover.containsMouse || targeted ? Qt.alpha("white", 0.25) : Qt.alpha("white", 0.1)
+          opacity: freeId > 0 ? 1 : 0.3
           border.width: targeted ? 3 : 0
           border.color: Commons.Color.accent
 
@@ -436,8 +445,9 @@ Item {
           MouseArea {
             id: addHover
             anchors.fill: parent
+            enabled: parent.freeId > 0
             hoverEnabled: true
-            onClicked: root.dispatch(Logic.newWorkspaceRequest(root.view ? root.view.freeId : 0))
+            onClicked: root.dispatch(Logic.focusWorkspaceRequest(parent.freeId))
           }
         }
       }
@@ -486,7 +496,10 @@ Item {
           Behavior on height { enabled: root.settled; CardMotion {} }
           Behavior on lift { CardMotion {} }
           Behavior on opacity { enabled: card.gone; NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
-          Component.onDestruction: if (dragged) root.dragging = ""
+          Component.onDestruction: {
+            if (dragged) root.dragging = ""
+            if (gone) root.dropped = ""
+          }
 
           Rectangle {
             id: frame
@@ -556,19 +569,22 @@ Item {
 
             // Stays set after Escape, so the rest of that press neither drags nor clicks.
             property bool moved: false
+            property point pressedAt
             onPressed: function(mouse) {
               moved = false
               card.grab = Qt.point(mouse.x, mouse.y)
+              pressedAt = mapToItem(stage, mouse.x, mouse.y)
             }
             onPositionChanged: function(mouse) {
               if (!pressed || !root.settled) return
+              const at = mapToItem(stage, mouse.x, mouse.y)
               if (!moved) {
-                if (Math.hypot(mouse.x - card.grab.x, mouse.y - card.grab.y) < Qt.styleHints.startDragDistance) return
+                if (Math.hypot(at.x - pressedAt.x, at.y - pressedAt.y) < Qt.styleHints.startDragDistance) return
                 moved = true
-                root.pointer = card.held = mapToItem(stage, mouse.x, mouse.y)
+                root.pointer = card.held = at
                 root.dragging = card.modelData.address
               } else if (card.dragged) {
-                root.pointer = card.held = mapToItem(stage, mouse.x, mouse.y)
+                root.pointer = card.held = at
               }
             }
             onReleased: if (card.dragged) root.drop()

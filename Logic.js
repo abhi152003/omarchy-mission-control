@@ -69,14 +69,20 @@ function buildState(payload, focusedName) {
   return { box: box, spaces: spaces, activeId: activeId, freeId: freeWorkspaceId(payload.workspaces || [], spaces, activeId) }
 }
 
-// Omarchy gives each monitor its own block of ten workspace ids. A new one goes
-// after the monitor's last, or in the first gap. 0 when the block is full.
+// Omarchy gives each monitor its own block of ten workspace ids, and numbers
+// them 1 to 10 there. 0 when the active workspace is outside any block.
+function slotWorkspaceId(activeId, slot) {
+  return activeId > 0 ? Math.floor((activeId - 1) / 10) * 10 + slot : 0
+}
+
+// A new workspace goes after the monitor's last, or in the first gap. 0 when
+// the block is full.
 function freeWorkspaceId(workspaces, spaces, activeId) {
-  if (!(activeId > 0)) return 0
-  const first = Math.floor((activeId - 1) / 10) * 10 + 1
+  const first = slotWorkspaceId(activeId, 1)
+  if (!first) return 0
   const last = first + 9
   const taken = new Set(workspaces.map(workspace => workspace.id))
-  const highest = Math.max(...spaces.map(space => space.id).filter(id => id >= first && id <= last))
+  const highest = Math.max(first - 1, ...spaces.map(space => space.id).filter(id => id >= first && id <= last))
   for (let id = highest + 1; id <= last; id++) if (!taken.has(id)) return id
   for (let id = first; id <= last; id++) if (!taken.has(id)) return id
   return 0
@@ -200,8 +206,4 @@ function moveWindowRequest(address, id) {
   const value = Number(id)
   return safe && Number.isInteger(value) && value > 0
     ? 'hl.dsp.window.move({ workspace = "' + value + '", follow = false, window = "address:' + safe + '" })' : ""
-}
-
-function newWorkspaceRequest(freeId) {
-  return focusWorkspaceRequest(freeId) || 'hl.dsp.focus({ workspace = "empty" })'
 }
