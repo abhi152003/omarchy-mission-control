@@ -27,12 +27,22 @@ Item {
   property string wallpaperSize: ""
   property bool wallpaperDirty: true
   property var view: null
+  // Address -> live window, for the previews. Kept out of the list models: they
+  // hold a bare pointer, and reading one after its window closes crashes the shell.
+  property var sources: ({})
   property var targetScreen: null
   property string wallpaper: ""
   property string pendingRequest: ""
   property bool entering: false
   property real reveal: entering ? 1 : 0
   readonly property bool settled: opened && reveal === 1
+
+  // The window being dragged, the workspace id under it (0 for none), and the
+  // window just dropped, hidden until the refresh shows it in its new workspace.
+  property string dragging: ""
+  property point pointer
+  property string dropped: ""
+  readonly property int dropId: dragging ? dropIdAt(pointer) : 0
 
   readonly property var windows: Logic.activeWindows(view)
   readonly property real density: view ? view.box.scale : 1
@@ -78,8 +88,9 @@ Item {
 
   function present() {
     if (!requested || !snapshot || !targetScreen) return
-    const next = Logic.buildState(snapshot, handles(), targetScreen.name)
+    const next = Logic.buildState(snapshot, targetScreen.name)
     if (!next) return
+    sources = handles()
     if (!view || view.activeId !== next.activeId ||
         view.box.w !== next.box.w || view.box.h !== next.box.h || view.box.scale !== next.box.scale ||
         view.spaces.length !== next.spaces.length ||
@@ -140,7 +151,25 @@ Item {
     query()
   }
 
+  function dropIdAt(point) {
+    const at = shelf.mapFromItem(stage, point.x, point.y)
+    const target = shelf.childAt(at.x, at.y)
+    return target && target.dropId || 0
+  }
+
+  function drop() {
+    const request = Logic.moveWindowRequest(dragging, dropId)
+    if (request) {
+      dropped = dragging
+      dropTimer.restart()
+      Hyprland.dispatch(request)
+    }
+    dragging = ""
+  }
+
   function close() {
+    dragging = ""
+    dropped = ""
     requested = false
     queued = false
     refreshTimer.stop()
@@ -209,6 +238,13 @@ Item {
     onTriggered: if (root.requested) root.query()
   }
 
+  // A window still here by now wasn't moved, so show it again.
+  Timer {
+    id: dropTimer
+    interval: 800
+    onTriggered: root.dropped = ""
+  }
+
   GlobalShortcut {
     appid: root.appId
     name: "toggle"
@@ -221,6 +257,12 @@ Item {
     name: "close"
     description: "Close Mission Control"
     onPressed: root.close()
+  }
+
+  component CardMotion: NumberAnimation {
+    duration: Style.duration(180)
+    easing.type: Easing.Bezier
+    easing.bezierCurve: Style.easeOut
   }
 
   PanelWindow {
@@ -266,7 +308,8 @@ Item {
       focus: true
       Keys.onPressed: function(event) {
         if (event.key === Qt.Key_Escape) {
-          root.close()
+          if (root.dragging) root.dragging = ""
+          else root.close()
           event.accepted = true
         } else if (/^[1-9]$/.test(event.text || "")) {
           root.dispatch(Logic.focusWorkspaceRequest(Number(event.text)))
@@ -291,6 +334,7 @@ Item {
       opacity: root.reveal
 
       Row {
+        id: shelf
         anchors.horizontalCenter: parent.horizontalCenter
         spacing: bar.gap
 
@@ -300,6 +344,8 @@ Item {
             id: thumb
             required property var entry
             readonly property var modelData: entry
+            readonly property int dropId: entry.active ? 0 : entry.id
+            readonly property bool highlighted: thumbHover.containsMouse || (dropId > 0 && root.dropId === dropId)
             ListModel { id: miniatures; dynamicRoles: true }
             onEntryChanged: if (entry) Logic.reconcile(miniatures, entry.windows, "address", Logic.sameWindow)
             width: bar.thumbW
@@ -331,7 +377,7 @@ Item {
                   y: modelData.y * ratio
                   width: modelData.w * ratio
                   height: modelData.h * ratio
-                  captureSource: root.settled ? modelData.wayland : null
+                  captureSource: root.settled ? root.sources[modelData.address] || null : null
                   paintCursor: false
                   live: false
                   constraintSize: Qt.size(Math.max(1, width * root.density), Math.max(1, height * root.density))
@@ -342,8 +388,8 @@ Item {
                 anchors.fill: parent
                 radius: parent.radius
                 color: "transparent"
-                border.width: thumb.modelData.active || thumbHover.containsMouse ? 3 : 1
-                border.color: thumb.modelData.active ? "white" : (thumbHover.containsMouse ? Commons.Color.accent : Qt.alpha("white", 0.3))
+                border.width: thumb.modelData.active || thumb.highlighted ? 3 : 1
+                border.color: thumb.modelData.active ? "white" : (thumb.highlighted ? Commons.Color.accent : Qt.alpha("white", 0.3))
               }
 
               MouseArea {
@@ -370,10 +416,14 @@ Item {
         }
 
         Rectangle {
+          readonly property int dropId: root.view ? root.view.freeId : 0
+          readonly property bool targeted: dropId > 0 && root.dropId === dropId
           width: bar.addW
           height: bar.thumbH
           radius: Style.cornerRadius
-          color: addHover.containsMouse ? Qt.alpha("white", 0.25) : Qt.alpha("white", 0.1)
+          color: addHover.containsMouse || targeted ? Qt.alpha("white", 0.25) : Qt.alpha("white", 0.1)
+          border.width: targeted ? 3 : 0
+          border.color: Commons.Color.accent
 
           Text {
             anchors.centerIn: parent
@@ -387,7 +437,7 @@ Item {
             id: addHover
             anchors.fill: parent
             hoverEnabled: true
-            onClicked: root.dispatch(Logic.newWorkspaceRequest())
+            onClicked: root.dispatch(Logic.newWorkspaceRequest(root.view ? root.view.freeId : 0))
           }
         }
       }
@@ -407,14 +457,36 @@ Item {
           required property var entry
           readonly property var modelData: entry
           readonly property var spot: stage.placed[modelData.address] || { x: 0, y: 0, w: modelData.w, h: modelData.h }
-          readonly property real spotX: spot.x + stage.edge
-          readonly property real spotY: spot.y + stage.stageTop
-          x: modelData.x + (spotX - modelData.x) * root.reveal
-          y: modelData.y + (spotY - modelData.y) * root.reveal
+          property real spotX: spot.x + stage.edge
+          property real spotY: spot.y + stage.stageTop
+          readonly property real restX: modelData.x + (spotX - modelData.x) * root.reveal
+          readonly property real restY: modelData.y + (spotY - modelData.y) * root.reveal
+          readonly property real restScale: modelData.w / Math.max(1, width) * (1 - root.reveal) + root.reveal
+
+          // Lifted, the card shrinks around the point it is held by, small enough to see the target.
+          readonly property bool dragged: root.dragging === modelData.address
+          readonly property bool gone: root.dropped === modelData.address
+          property real lift: dragged || gone ? 1 : 0
+          property point grab
+          property point held
+          readonly property real liftScale: Math.min(1, bar.thumbW * 0.6 / Math.max(1, width))
+
+          x: restX + (held.x - grab.x * scale - restX) * lift
+          y: restY + (held.y - grab.y * scale - restY) * lift
+          z: lift > 0 ? 1 : 0
           width: spot.w
           height: spot.h
           transformOrigin: Item.TopLeft
-          scale: (modelData.w / Math.max(1, spot.w)) + (1 - modelData.w / Math.max(1, spot.w)) * root.reveal
+          scale: restScale + (liftScale - restScale) * lift
+          opacity: gone ? 0 : 1
+
+          Behavior on spotX { enabled: root.settled; CardMotion {} }
+          Behavior on spotY { enabled: root.settled; CardMotion {} }
+          Behavior on width { enabled: root.settled; CardMotion {} }
+          Behavior on height { enabled: root.settled; CardMotion {} }
+          Behavior on lift { CardMotion {} }
+          Behavior on opacity { enabled: card.gone; NumberAnimation { duration: Style.duration(120); easing.type: Easing.OutCubic } }
+          Component.onDestruction: if (dragged) root.dragging = ""
 
           Rectangle {
             id: frame
@@ -439,7 +511,7 @@ Item {
             ScreencopyView {
               id: preview
               anchors.fill: parent
-              captureSource: panel.visible ? card.modelData.wayland : null
+              captureSource: panel.visible ? root.sources[card.modelData.address] || null : null
               paintCursor: false
               live: root.settled
               constraintSize: Qt.size(Math.max(1, card.spot.w * root.density), Math.max(1, card.spot.h * root.density))
@@ -453,11 +525,11 @@ Item {
             color: "transparent"
             border.width: 3
             border.color: Commons.Color.accent
-            visible: cardHover.containsMouse
+            visible: cardHover.containsMouse || card.dragged
           }
 
           Rectangle {
-            visible: cardHover.containsMouse && root.opened
+            visible: cardHover.containsMouse && root.opened && !root.dragging
             anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.bottom; bottomMargin: Style.space(10) }
             width: Math.min(parent.width - Style.space(16), caption.implicitWidth + Style.space(20))
             height: caption.implicitHeight + Style.space(10)
@@ -481,7 +553,27 @@ Item {
             id: cardHover
             anchors.fill: parent
             hoverEnabled: true
-            onClicked: root.dispatch(Logic.focusWindowRequest(card.modelData.address))
+
+            // Stays set after Escape, so the rest of that press neither drags nor clicks.
+            property bool moved: false
+            onPressed: function(mouse) {
+              moved = false
+              card.grab = Qt.point(mouse.x, mouse.y)
+            }
+            onPositionChanged: function(mouse) {
+              if (!pressed || !root.settled) return
+              if (!moved) {
+                if (Math.hypot(mouse.x - card.grab.x, mouse.y - card.grab.y) < Qt.styleHints.startDragDistance) return
+                moved = true
+                root.pointer = card.held = mapToItem(stage, mouse.x, mouse.y)
+                root.dragging = card.modelData.address
+              } else if (card.dragged) {
+                root.pointer = card.held = mapToItem(stage, mouse.x, mouse.y)
+              }
+            }
+            onReleased: if (card.dragged) root.drop()
+            onCanceled: if (card.dragged) root.dragging = ""
+            onClicked: if (!moved) root.dispatch(Logic.focusWindowRequest(card.modelData.address))
           }
         }
       }

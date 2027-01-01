@@ -26,9 +26,8 @@ function monitorBox(monitor) {
   return { x: Number(monitor.x) || 0, y: Number(monitor.y) || 0, w: w, h: h, scale: scale }
 }
 
-function buildState(payload, handles, focusedName) {
+function buildState(payload, focusedName) {
   payload = payload || {}
-  handles = handles || {}
   var monitors = payload.monitors || []
   var monitor = null
   for (var m = 0; m < monitors.length && !monitor; m++) {
@@ -63,12 +62,24 @@ function buildState(payload, handles, focusedName) {
       x: client.at[0] - box.x,
       y: client.at[1] - box.y,
       w: client.size[0],
-      h: client.size[1],
-      wayland: handles[address] || null
+      h: client.size[1]
     })
   })
 
-  return { box: box, spaces: spaces, activeId: activeId }
+  return { box: box, spaces: spaces, activeId: activeId, freeId: freeWorkspaceId(payload.workspaces || [], spaces, activeId) }
+}
+
+// Omarchy gives each monitor its own block of ten workspace ids. A new one goes
+// after the monitor's last, or in the first gap. 0 when the block is full.
+function freeWorkspaceId(workspaces, spaces, activeId) {
+  if (!(activeId > 0)) return 0
+  const first = Math.floor((activeId - 1) / 10) * 10 + 1
+  const last = first + 9
+  const taken = new Set(workspaces.map(workspace => workspace.id))
+  const highest = Math.max(...spaces.map(space => space.id).filter(id => id >= first && id <= last))
+  for (let id = highest + 1; id <= last; id++) if (!taken.has(id)) return id
+  for (let id = first; id <= last; id++) if (!taken.has(id)) return id
+  return 0
 }
 
 function activeWindows(state) {
@@ -78,8 +89,7 @@ function activeWindows(state) {
 }
 
 function sameWindow(a, b) {
-  return a.address === b.address && a.wayland === b.wayland &&
-    a.app === b.app && a.title === b.title &&
+  return a.address === b.address && a.app === b.app && a.title === b.title &&
     a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h
 }
 
@@ -184,6 +194,14 @@ function focusWorkspaceRequest(id) {
   return Number.isInteger(value) && value > 0 ? 'hl.dsp.focus({ workspace = "' + value + '" })' : ""
 }
 
-function newWorkspaceRequest() {
-  return 'hl.dsp.focus({ workspace = "empty" })'
+// Leaves focus where it is, so the overview can stay open.
+function moveWindowRequest(address, id) {
+  const safe = normalizeAddress(address)
+  const value = Number(id)
+  return safe && Number.isInteger(value) && value > 0
+    ? 'hl.dsp.window.move({ workspace = "' + value + '", follow = false, window = "address:' + safe + '" })' : ""
+}
+
+function newWorkspaceRequest(freeId) {
+  return focusWorkspaceRequest(freeId) || 'hl.dsp.focus({ workspace = "empty" })'
 }
