@@ -46,11 +46,13 @@ Restart the shell to load the new version. Your existing gestures and shortcuts 
 | Three fingers up | Open or close Mission Control |
 | Three fingers down, Escape, or click the background | Close |
 | Click a window | Focus that window |
+| Drag a window onto a workspace at the top | Move it there. Mission Control stays open |
+| Drag a window onto `+` | Move it to a new workspace |
 | Click a workspace at the top | Switch to that workspace |
-| `1` to `9` | Switch to that workspace |
-| `+` | Open a new empty workspace |
+| `1` to `9` | Switch to that workspace on the monitor shown, like Super + number |
+| `+` | Open a new empty workspace. Dimmed when the monitor has all ten in use |
 
-Mission Control shows the monitor that has focus. The view updates if a window opens, closes or moves while it is up.
+Mission Control shows the monitor that has focus. Dropping a window anywhere else, or pressing Escape while dragging, leaves it where it was. The view updates if a window opens, closes or moves while it is up.
 
 ## Dependencies
 
@@ -59,7 +61,7 @@ Mission Control shows the monitor that has focus. The view updates if a window o
 
 ## How it works
 
-`query-state.sh` reads monitors, workspaces and windows in one `hyprctl` batch. Mission Control caches the snapshot and refreshes it on open and on relevant events while visible. A separate `wallpaper` invocation prepares the backdrop using only the display dimensions. Window titles never reach a command line. Window focus only accepts a hex window address and workspace switches only accept a positive integer id.
+`query-state.sh` reads monitors, workspaces and windows in one `hyprctl` batch. Mission Control caches the snapshot and refreshes it on open and on relevant events while visible. A separate `wallpaper` invocation prepares the backdrop using only the display dimensions. Window titles never reach a command line. Focusing or moving a window only accepts a hex window address, and workspaces only a positive integer id.
 
 The plugin is a `keepLoaded` service, so code changes apply after `omarchy restart shell`.
 
